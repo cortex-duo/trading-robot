@@ -91,7 +91,7 @@ function draw(force) {
   $('.grid').classList.toggle('solo', !S.s.setup && !S.s.log.length);
 }
 const keep = () => { const b = $('#budget'), m = $('#maxLoss'); if (b && ui.pick) { ui.pick.budget = b.value; ui.pick.maxLoss = m.value; } };
-const num = v => +String(v).replace(/\s/g, '').replace(',', '.');
+const num = v => { let s = String(v).replace(/\s/g, ''); if (lang === 'tr' && /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, ''); else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, ''); return +s.replace(',', '.'); };
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.pick) { keep(); ui.pick[b.dataset.pick] = b.dataset.v; return draw(true); }

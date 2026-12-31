@@ -13,7 +13,15 @@ const market = new Binance({ testnet: TESTNET, ...BASES });
 let keys = readJ('keys.json', null), api = null, keyInfo = null;
 const trader = new Trader({ file: f('state.json'), market, broker: new Paper(market) });
 if (!trader.s.mode) trader.s.mode = 'paper';
-function wire() { api = keys ? new Binance({ ...keys, testnet: TESTNET, ...BASES }) : null; trader.broker = trader.s.mode === 'live' && api ? new Live(api) : new Paper(market); }
+const noKey = async () => { const e = new Error('no key'); e.code = 'NOKEY'; throw e; };
+// In real mode without a key nothing may be traded, not even on paper.
+function wire() { api = keys ? new Binance({ ...keys, testnet: TESTNET, ...BASES }) : null; trader.broker = trader.s.mode !== 'live' ? new Paper(market) : api ? new Live(api) : { buy: noKey, sell: noKey }; }
+// Real mode keeps running through a network hiccup, but stops when Binance says the key is no good or may withdraw.
+const REFUSED = [-2014, -2015, -2008];
+function guard() {
+  if (trader.s.mode !== 'live' || !trader.s.running) return;
+  if (!keys || (keyInfo && (keyInfo.ok ? !liveReady() : REFUSED.includes(keyInfo.code)))) { trader.halt('badkey'); trader.save(); }
+}
 // Reads what the key may do. A key that can withdraw is refused outright.
 async function inspect() {
   if (!api) { keyInfo = null; return; }
@@ -86,25 +94,37 @@ const ACT = {
   }
 };
 const wrong = { since: 0, n: 0 };
+// Did the request come from another site? A form on the lock page sends "null" (the page asks browsers to send no referrer); only there is that accepted.
+const foreign = (req, form) => { const o = req.headers.origin; if (!o) return false; if (o === 'null') return !form; try { return new URL(o).host !== req.headers.host; } catch (e) { return true; } };
+const locked = () => { const now = Date.now(); if (now - wrong.since > 6e5) { wrong.since = now; wrong.n = 0; } return wrong.n >= 20; };
+const pass = req => 'robot=' + access + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000' + (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
+const text = req => new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 2000) { no(new Error('big')); req.destroy(); } }); req.on('end', () => ok(s)); req.on('error', no); });
+const LOCK = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Locked</title><style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#0d1013;color:#e8edf1;display:grid;place-items:center;min-height:100vh}main{width:min(92vw,420px)}h1{font-size:22px;margin:0 0 8px}p{color:#8d9aa7;margin:0 0 14px}.bad{color:#ff9c9c}input,button{font:inherit;width:100%;box-sizing:border-box;height:46px;border-radius:8px}input{background:#0f1317;border:1px solid #252d35;color:inherit;padding:0 12px;margin-bottom:10px}button{background:#3ddc97;border:0;color:#06281a;font-weight:600;cursor:pointer}</style><main><h1>Locked · Kilitli</h1><p>Paste the key or the whole link from the window where the robot was started.<br>Robotun başlatıldığı pencerede yazan anahtarı ya da bağlantının tamamını yapıştır.</p>{{note}}<form method="post" action="/login" autocomplete="off"><input name="k" type="password" autocomplete="off" aria-label="Key" required><button>Open · Aç</button></form></main></html>';
 const server = http.createServer(async (req, res) => {
   try {
     const host = String(req.headers.host || '').replace(/:\d+$/, ''), u = new URL(req.url, 'http://x');
     if (!HOSTS.includes(host)) return send(res, 403, 'Forbidden', 'text/plain');
     if (u.searchParams.has('k')) {
       // Wrong links are counted: after 20 in ten minutes the door stays shut for the rest of that time.
-      const now = Date.now(); if (now - wrong.since > 6e5) { wrong.since = now; wrong.n = 0; }
-      if (wrong.n >= 20) return send(res, 429, 'Too many wrong links. Wait ten minutes.', 'text/plain');
+      if (locked()) return send(res, 429, 'Too many wrong links. Wait ten minutes.', 'text/plain');
       if (!same(u.searchParams.get('k'), access)) { wrong.n++; return send(res, 403, 'Wrong link', 'text/plain'); }
-      const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-      return send(res, 302, '', 'text/plain', { Location: '/', 'Set-Cookie': 'robot=' + access + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000' + secure });
+      return send(res, 302, '', 'text/plain', { Location: '/', 'Set-Cookie': pass(req) });
     }
-    if (!same(cookie(req), access)) return send(res, 401, '<!doctype html><meta charset="utf-8"><title>Locked</title><body style="font:16px system-ui;background:#0e1114;color:#dfe5ea;padding:12vh 8vw"><h1>Locked · Kilitli</h1><p>Open the link printed in the window where the robot was started.</p><p>Robotun başlatıldığı pencerede yazan bağlantıyı aç.</p>', 'text/html; charset=utf-8');
+    if (req.method === 'POST' && u.pathname === '/login') {
+      // The key typed into the lock page: it travels in the request body, so it stays out of addresses and server logs.
+      if (foreign(req, true)) return send(res, 403, 'Forbidden', 'text/plain');
+      const k = new URLSearchParams(await text(req)).get('k') || '', key = (/[?&]k=([^&\s]+)/.exec(k) || [0, k.trim()])[1];
+      if (locked()) return send(res, 429, 'Too many wrong keys. Wait ten minutes.', 'text/plain');
+      if (!same(key, access)) { wrong.n++; return send(res, 303, '', 'text/plain', { Location: '/?wrong' }); }
+      return send(res, 303, '', 'text/plain', { Location: '/', 'Set-Cookie': pass(req) });
+    }
+    if (!same(cookie(req), access)) return send(res, 401, LOCK.replace('{{note}}', u.searchParams.has('wrong') ? '<p class="bad">Wrong key · Anahtar yanlış</p>' : ''), 'text/html; charset=utf-8', { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
       if (req.method === 'GET' && name === 'state') return send(res, 200, view());
       if (req.method === 'GET' && name === 'record') { if (!ROBOTS.some(x => x.id === u.searchParams.get('id')) || !COINS.includes(u.searchParams.get('coin'))) return send(res, 400, { error: 'bad' }); return send(res, 200, await record(u.searchParams.get('id'), u.searchParams.get('coin'))); }
       if (req.method === 'POST' && ACT[name]) {
-        const o = req.headers.origin; if (o && new URL(o).host !== req.headers.host) return send(res, 403, { error: 'origin' });
+        if (foreign(req)) return send(res, 403, { error: 'origin' });
         if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'type' });
         try { await ACT[name](await body(req)); } catch (e) { return send(res, 400, { error: String(e.message).slice(0, 160), detail: e.detail }); }
         return send(res, 200, view());
@@ -136,7 +156,7 @@ process.on('unhandledRejection', e => console.error('error:', e && e.message));
 const clock = () => market.sync().catch(() => {}); setInterval(clock, 36e5);
 netCheck(); setInterval(netCheck, 6e5);
 clock().then(inspect).finally(() => {
-  if (trader.s.mode === 'live' && !liveReady() && !trader.s.pos) { trader.s.running = false; }
+  guard(); setInterval(() => { if (keys) inspect().then(guard); }, 6e5);
   server.listen(PORT, BIND, () => { console.log('\n  Robot panel / paneli:  http://localhost:' + PORT + '/?k=' + access + '\n  Mode: ' + trader.s.mode + (TESTNET ? ' (Binance test network)' : '') + '\n  Leave this window open. Close it to stop the robot.\n  Bu pencereyi açık bırak. Kapatırsan robot durur.\n'); });
   setInterval(() => trader.tick(), EVERY); trader.tick();
 });

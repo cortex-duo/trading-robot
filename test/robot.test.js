@@ -47,8 +47,13 @@ test('a restart picks up the open position from disk', async () => {
 });
 test('a signal from before the start is ignored', async () => { const m = new Replay(D), tr = new Trader({ market: m, broker: new Paper(m) }); tr.now = () => m.t; tr.configure({ robot: { buy: [{ k: 'above', d: 2 }], sell: { days: 300 } }, coin: 'BTC', budget: 100, maxLoss: 100 }); m.i = 9000; m.t = D.t[9000] * 36e5 + 3 * 36e5; m.p = D.c[8999]; await tr.start(); await tr.tick(); A.equal(tr.s.pos, null); });
 test('a failed sell is tried again', async () => {
-  const m = mock({ price: 50000 }), a = api(m), tr = new Trader({ market: a, broker: new Live(a) }); tr.configure({ robot: { buy: [{ k: 'drop', p: 5, d: 1 }], sell: { sl: 5 } }, coin: 'BTC', budget: 200, maxLoss: 100 }); tr.s.running = true; tr.s.last = Date.now(); await tr.buy(0); A.ok(tr.s.pos);
+  const m = mock({ price: 50000 }), a = api(m), tr = new Trader({ market: a, broker: new Live(a), retry: 0 }); tr.configure({ robot: { buy: [{ k: 'drop', p: 5, d: 1 }], sell: { sl: 5 } }, coin: 'BTC', budget: 200, maxLoss: 100 }); tr.s.running = true; tr.s.last = Date.now(); await tr.buy(0); A.ok(tr.s.pos);
   m.price = 46000; m.down = true; await tr.tick(); A.ok(tr.s.pos, 'offline: still holding'); m.down = false; const f = m.fetch; let once = true; a.fetch = async (u, o) => { if (once && o && o.method === 'POST') { once = false; return { ok: false, status: 503, text: async () => 'busy' }; } return f(u, o); };
   await tr.tick(); A.ok(tr.s.pos && tr.s.pending === 'sl'); await tr.tick(); A.equal(tr.s.pos, null); A.equal(tr.s.trades[0].why, 'sl'); A.equal(m.orders.filter(x => x.side === 'SELL').length, 1);
+});
+test('a failing sale is not hammered: the next try waits', async () => {
+  const m = mock(), a = api(m); let t = Date.now(); const tr = new Trader({ market: a, broker: new Live(a), now: () => t, retry: 30000 }); tr.configure({ robot: { buy: [{ k: 'drop', p: 5, d: 1 }], sell: { sl: 5 } }, coin: 'BTC', budget: 200, maxLoss: 100 }); tr.s.running = true; tr.s.last = t; await tr.buy(0);
+  m.price = 46000; const f = m.fetch; let posts = 0; a.fetch = async (u, o) => { if (o && o.method === 'POST') { posts++; return { ok: false, status: 400, text: async () => '{"code":-1013,"msg":"Filter failure"}' }; } return f(u, o); };
+  await tr.tick(); await tr.tick(); await tr.tick(); A.equal(posts, 1); t += 31000; await tr.tick(); A.equal(posts, 2); A.ok(tr.s.pos);
 });
 test('setup refuses nonsense', () => { const tr = new Trader({ market: {}, broker: {} }); for (const bad of [{ robot: {}, coin: 'BTC', budget: 100, maxLoss: 25 }, { robot: by('surfer'), coin: 'btc/usdt', budget: 100, maxLoss: 25 }, { robot: by('surfer'), coin: 'BTC', budget: 1, maxLoss: 25 }, { robot: by('surfer'), coin: 'BTC', budget: 100, maxLoss: 0 }]) A.throws(() => tr.configure(bad)); });
