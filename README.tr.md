@@ -59,7 +59,7 @@ Gerçek paraya yalnızca robot dururken ve elinde bir şey yokken geçilir.
 - Binance robottan yavaşlamasını isterse (istek sınırı) robot bekler ve o sırada hiçbir şey göndermez.
 - Borsada bekleyen bir durdurma emri yoktur. Koruma yalnızca robot çalışırken ve bağlıyken vardır.
 - Binance komisyonunu BNB ile ödüyorsan o komisyon gösterilen kâra dahil edilmez.
-- Panele başka bir makineden ulaşmak için önüne HTTPS koy ve alan adını `HOSTS` değişkenine ekle. Portu doğrudan internete açma.
+- Panele başka bir makineden ulaşmak için önüne `Host` ve `X-Forwarded-Proto` başlıklarını geçiren bir HTTPS ters vekil koy ve alan adını `HOSTS` değişkenine ekle. Portu doğrudan internete açma. Yanlış bağlantılar sayılır; on dakikada 20 denemeden sonra kapı kapanır.
 
 ## Ayarlar (ortam değişkenleri)
 

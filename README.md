@@ -59,7 +59,7 @@ The robot switches to real money only when the robot is stopped and holds nothin
 - If Binance asks the robot to slow down (rate limit), it waits and sends nothing in the meantime.
 - There is no stop order resting on the exchange. Protection exists only while the robot is running and connected.
 - If you pay Binance fees in BNB, those fees are not counted in the profit shown.
-- To reach the panel from another machine, put it behind HTTPS and add the host name to `HOSTS`. Do not expose the port directly.
+- To reach the panel from another machine, put it behind an HTTPS reverse proxy that passes `Host` and `X-Forwarded-Proto`, and add the host name to `HOSTS`. Do not expose the port directly. Wrong links are counted and locked out after 20 tries in ten minutes.
 
 ## Settings (environment variables)
 

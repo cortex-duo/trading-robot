@@ -51,7 +51,7 @@ async function record(id, coin) {
 
 /* ---------- panel ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-const HEAD = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
+const HEAD = { 'X-Robots-Tag': 'noindex, nofollow', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
 const send = (res, code, body, type = 'application/json; charset=utf-8', extra = {}) => { res.writeHead(code, { ...HEAD, 'Content-Type': type, ...extra }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const cookie = req => (/(?:^|;\s*)robot=([^;]+)/.exec(req.headers.cookie || '') || [])[1] || '';
@@ -85,11 +85,19 @@ const ACT = {
     Object.assign(s, { mode: b.mode, setup: false, robot: null, pos: null, pending: null, trades: [], started: null, halt: null, bank: s.budget }); wire(); trader.log(b.mode === 'live' ? 'live' : 'paper'); trader.save();
   }
 };
+const wrong = { since: 0, n: 0 };
 const server = http.createServer(async (req, res) => {
   try {
     const host = String(req.headers.host || '').replace(/:\d+$/, ''), u = new URL(req.url, 'http://x');
     if (!HOSTS.includes(host)) return send(res, 403, 'Forbidden', 'text/plain');
-    if (u.searchParams.has('k')) { if (!same(u.searchParams.get('k'), access)) return send(res, 403, 'Wrong link', 'text/plain'); return send(res, 302, '', 'text/plain', { Location: '/', 'Set-Cookie': 'robot=' + access + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000' }); }
+    if (u.searchParams.has('k')) {
+      // Wrong links are counted: after 20 in ten minutes the door stays shut for the rest of that time.
+      const now = Date.now(); if (now - wrong.since > 6e5) { wrong.since = now; wrong.n = 0; }
+      if (wrong.n >= 20) return send(res, 429, 'Too many wrong links. Wait ten minutes.', 'text/plain');
+      if (!same(u.searchParams.get('k'), access)) { wrong.n++; return send(res, 403, 'Wrong link', 'text/plain'); }
+      const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+      return send(res, 302, '', 'text/plain', { Location: '/', 'Set-Cookie': 'robot=' + access + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000' + secure });
+    }
     if (!same(cookie(req), access)) return send(res, 401, '<!doctype html><meta charset="utf-8"><title>Locked</title><body style="font:16px system-ui;background:#0e1114;color:#dfe5ea;padding:12vh 8vw"><h1>Locked · Kilitli</h1><p>Open the link printed in the window where the robot was started.</p><p>Robotun başlatıldığı pencerede yazan bağlantıyı aç.</p>', 'text/html; charset=utf-8');
     if (u.pathname.startsWith('/api/')) {
       const name = u.pathname.slice(5);
