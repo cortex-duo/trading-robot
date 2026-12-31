@@ -56,4 +56,18 @@ test('a failing sale is not hammered: the next try waits', async () => {
   m.price = 46000; const f = m.fetch; let posts = 0; a.fetch = async (u, o) => { if (o && o.method === 'POST') { posts++; return { ok: false, status: 400, text: async () => '{"code":-1013,"msg":"Filter failure"}' }; } return f(u, o); };
   await tr.tick(); await tr.tick(); await tr.tick(); A.equal(posts, 1); t += 31000; await tr.tick(); A.equal(posts, 2); A.ok(tr.s.pos);
 });
+test('stop while holding: no new buys, still guards the coin, stops after selling; a second stop is immediate', async () => {
+  const m = mock(), a = api(m), news = []; let t = Date.now(); const tr = new Trader({ market: a, broker: new Live(a), now: () => t, notify: e => news.push(e.k) }); tr.configure({ robot: { buy: [{ k: 'drop', p: 5, d: 1 }], sell: { sl: 5 } }, coin: 'BTC', budget: 200, maxLoss: 100 }); tr.s.running = true; tr.s.last = t; await tr.buy(0);
+  tr.stop(); A.equal(tr.s.running, true); A.equal(tr.s.winding, true); m.price = 49000; await tr.tick(); A.ok(tr.s.pos, 'still holding above the stop');
+  m.price = 46000; await tr.tick(); A.equal(tr.s.pos, null); A.equal(tr.s.running, false); A.equal(tr.s.winding, false); A.deepEqual(news, ['buy', 'sell']);
+  tr.s.running = true; await tr.buy(0); tr.stop(); tr.stop(); A.equal(tr.s.running, false); A.ok(tr.s.pos, 'second stop leaves the coin');
+});
+test('news goes out as a well-formed e-mail', async t => {
+  const net = require('net'), { send } = require('../lib/mail.js'); let got = '';
+  const srv = net.createServer(c => { c.write('220 hi\r\n'); let data = false; c.on('data', d => { const s = String(d); got += s; if (data) { if (/\r\n\.\r\n$/.test(got)) { data = false; c.write('250 queued\r\n'); } return; } if (/^EHLO/.test(s)) c.write('250-x\r\n250 ok\r\n'); else if (/^DATA/.test(s)) { data = true; c.write('354 go\r\n'); } else if (/^QUIT/.test(s)) { c.write('221 bye\r\n'); c.end(); } else c.write(/^RCPT TO:<no@/.test(s) ? '550 no such user\r\n' : '250 ok\r\n'); }); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); t.after(() => srv.close()); const port = srv.address().port;
+  await send({ port, from: 'robot@example.test', to: 'me@example.test', subject: 'BTC satıldı', text: 'Sonuç yüzde 3,2\n.tek nokta' });
+  A.match(got, /MAIL FROM:<robot@example.test>/); A.match(got, /Subject: =\?UTF-8\?B\?/); A.equal(Buffer.from(/base64\r\n\r\n([\s\S]*?)\r\n\./.exec(got)[1].replace(/\s/g, ''), 'base64').toString(), 'Sonuç yüzde 3,2\n.tek nokta');
+  await A.rejects(send({ port, from: 'robot@example.test', to: 'no@example.test', subject: 'x', text: 'y' }), /refused/); await A.rejects(send({ port, from: 'robot@example.test', to: 'a@b.c\r\nRCPT TO:<x@y.zz>', subject: 'x', text: 'y' }), /bad address/);
+});
 test('setup refuses nonsense', () => { const tr = new Trader({ market: {}, broker: {} }); for (const bad of [{ robot: {}, coin: 'BTC', budget: 100, maxLoss: 25 }, { robot: by('surfer'), coin: 'btc/usdt', budget: 100, maxLoss: 25 }, { robot: by('surfer'), coin: 'BTC', budget: 1, maxLoss: 25 }, { robot: by('surfer'), coin: 'BTC', budget: 100, maxLoss: 0 }]) A.throws(() => tr.configure(bad)); });

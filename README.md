@@ -71,6 +71,14 @@ The robot switches to real money only when the robot is stopped and holds nothin
 | `DATA` | `./data` | Folder for state, key and price history |
 | `TESTNET` | | `1` uses the Binance Spot test network |
 
+## News by e-mail
+
+Set `MAIL_TO` and `MAIL_FROM` and the robot sends a short message when it buys, sells or stops for any reason. It hands the message to a mail server that accepts mail without a password, normally the one on the same machine (`SMTP_HOST`, default `127.0.0.1`; `SMTP_PORT`, default `25`). `node bot.js --mail-test` sends one test message.
+
+## Stopping
+
+"Stop robot" with nothing held stops it. While it holds a coin, the first press only turns off new buys: the robot keeps guarding the coin by its rule and stops once it has sold. A second press stops at once and leaves the coin unwatched. "Sell now and stop" sells at the market price.
+
 ## Tests
 
     npm test

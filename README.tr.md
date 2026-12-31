@@ -71,6 +71,14 @@ Gerçek paraya yalnızca robot dururken ve elinde bir şey yokken geçilir.
 | `DATA` | `./data` | Durum, anahtar ve fiyat geçmişi klasörü |
 | `TESTNET` | | `1` Binance Spot test ağını kullanır |
 
+## E-postayla haber
+
+`MAIL_TO` ve `MAIL_FROM` ayarlanırsa robot aldığında, sattığında ve herhangi bir nedenle durduğunda kısa bir ileti gönderir. İletiyi şifresiz posta kabul eden bir posta sunucusuna verir; bu genelde aynı makinedeki sunucudur (`SMTP_HOST`, varsayılan `127.0.0.1`; `SMTP_PORT`, varsayılan `25`). `node bot.js --mail-test` bir deneme iletisi gönderir.
+
+## Durdurma
+
+Robotun elinde bir şey yokken "Robotu durdur" onu durdurur. Elinde coin varken ilk basış yalnızca yeni alımı kapatır: robot coini kendi kuralıyla korumaya devam eder ve satınca durur. İkinci basış hemen durdurur ve coini izlemesiz bırakır. "Şimdi sat ve dur" piyasa fiyatından satar.
+
 ## Testler
 
     npm test

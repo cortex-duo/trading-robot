@@ -1,6 +1,7 @@
 'use strict';
 // Starts the robot and its control panel. No dependencies: needs Node 18 or newer.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { send: sendMail, ADDR } = require('./lib/mail.js');
 const C = require('./core.js'), { Binance } = require('./lib/binance.js'), { Paper, Live } = require('./lib/brokers.js'), { Trader, H4 } = require('./lib/trader.js'), ROBOTS = require('./lib/robots.js');
 const PORT = +process.env.PORT || 8787, BIND = process.env.BIND || '127.0.0.1', DIR = process.env.DATA || path.join(__dirname, 'data'), TESTNET = process.env.TESTNET === '1';
 const BASES = { publicBase: process.env.PUBLIC_BASE, tradeBase: process.env.TRADE_BASE }, EVERY = +process.env.EVERY || 5000;
@@ -11,7 +12,15 @@ let access; try { access = fs.readFileSync(f('access'), 'utf8').trim(); } catch 
 
 const market = new Binance({ testnet: TESTNET, ...BASES });
 let keys = readJ('keys.json', null), api = null, keyInfo = null;
-const trader = new Trader({ file: f('state.json'), market, broker: new Paper(market) });
+// News by e-mail (buys, sells and every reason the robot stops), if MAIL_TO is set.
+const MAIL = { to: process.env.MAIL_TO || '', from: process.env.MAIL_FROM || '', host: process.env.SMTP_HOST || '127.0.0.1', port: +process.env.SMTP_PORT || 25, last: null };
+const mailOn = () => ADDR.test(MAIL.to) && ADDR.test(MAIL.from);
+const NEWS = { buy: e => [e.coin + ' bought / alındı', 'Bought ' + e.coin + ' for ' + e.quote.toFixed(2) + ' USDT at ' + e.price + '.\n' + e.coin + ' alındı: ' + e.quote.toFixed(2) + ' USDT, fiyat ' + e.price + '.'], sell: e => [e.coin + ' sold / satıldı ' + (e.r >= 0 ? '+' : '') + (e.r * 100).toFixed(1) + ' pct', 'Sold ' + e.coin + ' at ' + e.price + ' (' + e.why + '). Result ' + (e.r * 100).toFixed(2) + ' percent, ' + e.got.toFixed(2) + ' USDT back.\n' + e.coin + ' satıldı: fiyat ' + e.price + ' (' + e.why + '). Sonuç yüzde ' + (e.r * 100).toFixed(2) + ', geri gelen ' + e.got.toFixed(2) + ' USDT.'], brake: () => ['stopped: loss brake / durdu: zarar freni', 'The loss brake fired: the robot sold and stopped.\nZarar freni çalıştı: robot elindekini sattı ve durdu.'], funds: () => ['stopped: not enough USDT / durdu: yeterli USDT yok', 'Not enough USDT in the account: the robot stopped.\nHesapta yeterli USDT yok: robot durdu.'], unsure: () => ['STOPPED: an order could not be confirmed / DURDU: emir doğrulanamadı', 'An order could not be confirmed with Binance. The robot stopped. Check your balance and recent orders on Binance.\nBir emrin sonucu Binance\'ten doğrulanamadı. Robot durdu. Binance\'te bakiyeni ve son emirleri kontrol et.'], badkey: () => ['STOPPED: key not accepted / DURDU: anahtar kabul edilmedi', 'Binance no longer accepts the key, or its permissions changed. The robot stopped.\nBinance anahtarı artık kabul etmiyor ya da izinleri değişti. Robot durdu.'] };
+function news(e, s) {
+  if (!mailOn() || !NEWS[e.k]) return; const [subject, text] = NEWS[e.k](e), mode = s.mode === 'live' ? 'REAL MONEY / GERÇEK PARA' : 'practice / deneme';
+  sendMail({ ...MAIL, subject: '[Robot] ' + subject, text: text + '\n\nMode / Mod: ' + mode + '\n' }).then(() => { MAIL.last = { ok: true, at: Date.now() }; }, x => { MAIL.last = { ok: false, at: Date.now(), error: String(x.message).slice(0, 120) }; console.error('mail:', x.message); });
+}
+const trader = new Trader({ file: f('state.json'), market, broker: new Paper(market), notify: news });
 if (!trader.s.mode) trader.s.mode = 'paper';
 const noKey = async () => { const e = new Error('no key'); e.code = 'NOKEY'; throw e; };
 // In real mode without a key nothing may be traded, not even on paper.
@@ -66,7 +75,7 @@ const cookie = req => (/(?:^|;\s*)robot=([^;]+)/.exec(req.headers.cookie || '') 
 const body = req => new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 4000) { no(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { no(e); } }); req.on('error', no); });
 function view() {
   const s = trader.s, last = s.last || 0;
-  return { mode: s.mode, testnet: TESTNET, word: WORD, hasKeys: !!keys, keyHint: keys ? keys.key.slice(0, 4) + '…' + keys.key.slice(-4) : null, keyInfo, net, liveReady: liveReady(), coins: COINS, robots: ROBOTS, now: Date.now(), next: s.running ? last + 2 * H4 : null, equity: trader.equity(), s: { ...s, log: s.log.slice(0, 60), trades: s.trades.slice(0, 50) } };
+  return { mode: s.mode, testnet: TESTNET, word: WORD, hasKeys: !!keys, keyHint: keys ? keys.key.slice(0, 4) + '…' + keys.key.slice(-4) : null, keyInfo, net, mail: mailOn() ? { to: MAIL.to, last: MAIL.last } : null, liveReady: liveReady(), coins: COINS, robots: ROBOTS, now: Date.now(), next: s.running ? last + 2 * H4 : null, equity: trader.equity(), s: { ...s, log: s.log.slice(0, 60), trades: s.trades.slice(0, 50) } };
 }
 const ACT = {
   async setup(b) { const r = ROBOTS.find(x => x.id === b.id); if (!r) throw new Error('robot'); if (!COINS.includes(b.coin)) throw new Error('coin'); trader.configure({ robot: r, coin: b.coin, budget: +b.budget, maxLoss: +b.maxLoss }); trader.s.price = await market.price(b.coin + 'USDT').catch(() => null); trader.save(); },
@@ -138,7 +147,11 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { try { send(res, 500, { error: 'server' }); } catch (x) {} }
 });
 wire();
-if (process.argv.includes('--check')) {
+if (process.argv.includes('--mail-test')) {
+  // node bot.js --mail-test : sends one test message to MAIL_TO, then exits.
+  if (!mailOn()) { console.log('  FAIL  set MAIL_TO and MAIL_FROM first / önce MAIL_TO ve MAIL_FROM ayarla'); process.exit(1); }
+  sendMail({ ...MAIL, subject: '[Robot] test', text: 'The robot can send you news at this address.\nRobot bu adrese haber gönderebiliyor.\n' }).then(() => { console.log('  OK    test message handed to the mail server / deneme iletisi posta sunucusuna verildi'); process.exit(0); }, e => { console.log('  FAIL  ' + e.message); process.exit(1); });
+} else if (process.argv.includes('--check')) {
   // node bot.js --check : says what works from this machine, then exits. Places no order.
   (async () => {
     const say = (ok, en, tr) => console.log((ok ? '  OK    ' : '  FAIL  ') + en + ' / ' + tr); await netCheck();

@@ -43,8 +43,8 @@ function status() {
   const s = S.s, eq = S.equity, pl = eq - s.budget, min = S.next ? Math.max(0, Math.round((S.next - S.now) / 6e4)) : null, state = !s.setup ? 'notset' : s.running ? 'running' : 'stopped';
   if (!s.setup) return '';
   return `<section class="card status ${state}"><div class="top"><div><div class="pill"><i></i>${T[state]}</div><p class="pos">${s.pos ? T.inCoin(s.coin, fmtP(s.pos.price)) : T.inCash}</p></div>
-  <div class="btns">${s.running ? `<button class="btn" data-act="stop">${T.stop}</button>` : `<button class="btn go" data-act="start">${T.start}</button>`}${s.pos ? `<button class="btn ghost" data-act="sell">${T.sellNow}</button>` : ''}${!s.running && !s.pos ? `<button class="btn ghost" data-act="edit">${T.change}</button>` : ''}</div></div>
-  ${s.halt ? `<p class="halt">${T.halt[s.halt]}</p>` : ''}
+  <div class="btns">${s.running ? `<button class="btn" data-act="stop">${s.winding ? T.stopNow : T.stop}</button>` : `<button class="btn go" data-act="start">${T.start}</button>`}${s.pos ? `<button class="btn ghost" data-act="sell">${T.sellNow}</button>` : ''}${!s.running && !s.pos ? `<button class="btn ghost" data-act="edit">${T.change}</button>` : ''}</div></div>
+  ${s.halt ? `<p class="halt">${T.halt[s.halt]}</p>` : ''}${s.winding ? `<p class="halt amber wind">${T.winding}</p>` : ''}
   <div class="nums"><div><span>${T.value}</span><b>${money(eq)} <em>USDT</em></b><small>${T.since} ${money(s.budget)}</small></div><div><span>${T.profit}</span><b class="${tone(pl)}">${pl >= 0 ? '+' : '−'}${money(Math.abs(pl))} <em>USDT</em></b><small class="${tone(pl)}">${pct(pl / s.budget)}</small></div>
   <div><span>${s.coin} ${T.price}</span><b>${s.price ? fmtP(s.price) : '—'}</b><small>${s.checked ? when(s.checked) : ''}</small></div><div><span>${T.trades}</span><b>${s.trades.length}</b><small>${s.trades.filter(t => t.r > 0).length} ${T.recWin}</small></div></div>
   <div class="foot"><span>${min === null ? T.every : `<b>${T.nextCheck}:</b> ${T.inMin(min)}`}</span><span>${T.brakeAt(money(s.budget * (1 - s.maxLoss / 100)) + ' USDT')}</span></div></section>`;
@@ -79,9 +79,10 @@ function conn() {
   }
   const n = S.net, nrow = (name, host, x) => `<li class="${x.ok ? 'good' : 'bad'}"><span>${name} <code>${esc(host)}</code></span><b>${x.ok ? T.netOk : x.code === 451 ? T.net451 : T.netNo}</b></li>`;
   const nets = n ? `<ul class="checks net">${nrow(T.netData, n.dataHost, n.data)}${nrow(T.netTrade, n.tradeHost, n.trade)}</ul>${!n.data.ok ? `<p class="halt">${T.netBad}</p>` : !n.trade.ok ? `<p class="halt amber">${T.netWarn}</p>` : ''}` : '';
-  return `<section class="card conn"><h2>${T.connTitle}</h2>${nets}${inner}</section>`;
+  const ml = S.mail ? `<p class="mailto">${T.mailTo} <b>${esc(S.mail.to)}</b>${S.mail.last && !S.mail.last.ok ? ` <span class="down">(${T.mailFail})</span>` : ''}</p>` : '';
+  return `<section class="card conn"><h2>${T.connTitle}</h2>${nets}${inner}${ml}</section>`;
 }
-const PARTS = { head: [head, () => [S.mode, S.testnet]], status: [status, () => [S.s.setup, S.s.running, S.s.halt, S.equity, S.s.price, S.s.pos, S.s.trades.length, S.next && Math.round((S.next - S.now) / 6e4), S.s.budget, S.s.maxLoss]], setup: [setup, () => [S.s.setup, ui.edit, ui.pick && ui.pick.id, ui.pick && ui.pick.coin, Object.keys(ui.rec).map(k => typeof ui.rec[k]).join()]], what: [what, () => [S.s.setup, ui.edit, S.s.id, S.s.coin, Object.keys(ui.rec).map(k => typeof ui.rec[k]).join()]], logs: [logs, () => [ui.tab, S.s.log.length, S.s.log[0], S.s.trades.length]], conn: [conn, () => [S.net && [S.net.data, S.net.trade], S.hasKeys, S.keyInfo, S.mode, S.liveReady, ui.ask, S.s.running, !!S.s.pos]] };
+const PARTS = { head: [head, () => [S.mode, S.testnet]], status: [status, () => [S.s.setup, S.s.running, S.s.winding, S.s.halt, S.equity, S.s.price, S.s.pos, S.s.trades.length, S.next && Math.round((S.next - S.now) / 6e4), S.s.budget, S.s.maxLoss]], setup: [setup, () => [S.s.setup, ui.edit, ui.pick && ui.pick.id, ui.pick && ui.pick.coin, Object.keys(ui.rec).map(k => typeof ui.rec[k]).join()]], what: [what, () => [S.s.setup, ui.edit, S.s.id, S.s.coin, Object.keys(ui.rec).map(k => typeof ui.rec[k]).join()]], logs: [logs, () => [ui.tab, S.s.log.length, S.s.log[0], S.s.trades.length]], conn: [conn, () => [S.mail, S.net && [S.net.data, S.net.trade], S.hasKeys, S.keyInfo, S.mode, S.liveReady, ui.ask, S.s.running, !!S.s.pos]] };
 function draw(force) {
   if (!S) return; const app = $('#app');
   if (!app.firstChild || force === 'all') { app.innerHTML = '<div id="p-head"></div><main><div id="p-setup"></div><div class="grid"><div class="stack"><div id="p-status"></div><div id="p-logs"></div></div><div class="stack"><div id="p-what"></div><div id="p-conn"></div></div></div></main>'; sig = {}; }

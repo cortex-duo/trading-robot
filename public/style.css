@@ -78,3 +78,4 @@ table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;colo
 @media (max-width:900px),(pointer:coarse){input{font-size:16px!important}}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
 .checks.net{margin-top:0}.checks code{margin-left:6px}.halt.amber{background:#2a220c;border-color:#5c4a14;color:#e6c56e;margin:0 0 14px}
+.halt.wind{margin:14px 0 0}.mailto{margin-top:14px;color:var(--mut);font-size:13.5px}.mailto b{color:var(--ink);font-weight:600}
