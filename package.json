@@ -1,0 +1,1 @@
+{"name":"trading-robot","version":"0.1.0","description":"A robot that buys and sells on your own Binance Spot account by a rule you pick.","license":"MIT","private":true,"engines":{"node":">=18"},"scripts":{"start":"node bot.js","test":"node --test test/*.test.js"}}

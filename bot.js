@@ -1,0 +1,112 @@
+'use strict';
+// Starts the robot and its control panel. No dependencies: needs Node 18 or newer.
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const C = require('./core.js'), { Binance } = require('./lib/binance.js'), { Paper, Live } = require('./lib/brokers.js'), { Trader, H4 } = require('./lib/trader.js'), ROBOTS = require('./lib/robots.js');
+const PORT = +process.env.PORT || 8787, BIND = process.env.BIND || '127.0.0.1', DIR = process.env.DATA || path.join(__dirname, 'data'), TESTNET = process.env.TESTNET === '1';
+const BASES = { publicBase: process.env.PUBLIC_BASE, tradeBase: process.env.TRADE_BASE }, EVERY = +process.env.EVERY || 20000;
+const HOSTS = ['localhost', '127.0.0.1', '[::1]', ...(process.env.HOSTS || '').split(',').filter(Boolean)], COINS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX'], WORD = 'REAL';
+fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+const f = n => path.join(DIR, n), readJ = (n, d) => { try { return JSON.parse(fs.readFileSync(f(n), 'utf8')); } catch (e) { return d; } }, writeJ = (n, v) => { fs.writeFileSync(f(n) + '.tmp', JSON.stringify(v), { mode: 0o600 }); fs.renameSync(f(n) + '.tmp', f(n)); };
+let access; try { access = fs.readFileSync(f('access'), 'utf8').trim(); } catch (e) { access = crypto.randomBytes(18).toString('base64url'); fs.writeFileSync(f('access'), access, { mode: 0o600 }); }
+
+const market = new Binance({ testnet: TESTNET, ...BASES });
+let keys = readJ('keys.json', null), api = null, keyInfo = null;
+const trader = new Trader({ file: f('state.json'), market, broker: new Paper(market) });
+if (!trader.s.mode) trader.s.mode = 'paper';
+function wire() { api = keys ? new Binance({ ...keys, testnet: TESTNET, ...BASES }) : null; trader.broker = trader.s.mode === 'live' && api ? new Live(api) : new Paper(market); }
+// Reads what the key may do. A key that can withdraw is refused outright.
+async function inspect() {
+  if (!api) { keyInfo = null; return; }
+  try {
+    await api.sync(); const a = await api.account(), r = await api.restrictions();
+    keyInfo = { ok: true, canTrade: a.canTrade && (!r || r.trade), withdraw: r ? r.withdraw : null, ip: r ? r.ip : null, usdt: a.free.USDT || 0, at: Date.now() };
+  } catch (e) { keyInfo = { ok: false, error: String(e.message).slice(0, 160), code: e.code, at: Date.now() }; }
+}
+const liveReady = () => !!(keyInfo && keyInfo.ok && keyInfo.canTrade && (keyInfo.withdraw === false || (TESTNET && keyInfo.withdraw === null)));
+
+/* ---------- the record: how each rule set did on every candle since the coin was listed ---------- */
+const hist = {}, records = {};
+async function history(coin) {
+  const h = hist[coin]; if (h && Date.now() - h.at < 6 * 36e5) return h.d;
+  let c = readJ('hist-' + coin + '.json', null);
+  if (!c || Date.now() - c.at > 6 * 36e5) { c = { at: Date.now(), rows: await market.history(coin + 'USDT') }; writeJ('hist-' + coin + '.json', c); }
+  const n = c.rows.length, d = { n, t: new Float64Array(n), o: new Float64Array(n), h: new Float64Array(n), l: new Float64Array(n), c: new Float64Array(n), memo: {} };
+  c.rows.forEach((k, i) => { d.t[i] = k[0] / 36e5; d.o[i] = k[1]; d.h[i] = k[2]; d.l[i] = k[3]; d.c[i] = k[4]; });
+  hist[coin] = { at: c.at, d }; return d;
+}
+const thin = (eq, n = 90) => Array.from({ length: n }, (_, i) => +eq[Math.round(i * (eq.length - 1) / (n - 1))].toPrecision(4));
+async function record(id, coin) {
+  const k = id + coin, d = await history(coin); if (records[k] && records[k].n === d.n) return records[k].v;
+  const r = C.clean(ROBOTS.find(x => x.id === id)), t = C.truth(d, r, 0, 1), last = t.years.slice(-4);
+  const v = { from: d.t[0] * 36e5, to: d.t[d.n - 1] * 36e5 + H4, years: (d.n / C.DAY / 365.25), ret: t.res.ret, hold: t.hold.ret, dd: t.res.dd, hdd: t.hold.dd, trades: t.res.trades.length, wins: t.res.trades.filter(x => x.r > 0).length, beat: t.monkeys.beat, monthly: t.monthly, checks: t.checks, verdict: t.verdict, lastYears: last, eq: thin(t.res.eq), heq: thin(t.hold.eq) };
+  records[k] = { n: d.n, v }; return v;
+}
+
+/* ---------- panel ---------- */
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const HEAD = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
+const send = (res, code, body, type = 'application/json; charset=utf-8', extra = {}) => { res.writeHead(code, { ...HEAD, 'Content-Type': type, ...extra }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+const cookie = req => (/(?:^|;\s*)robot=([^;]+)/.exec(req.headers.cookie || '') || [])[1] || '';
+const body = req => new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 4000) { no(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { no(e); } }); req.on('error', no); });
+function view() {
+  const s = trader.s, last = s.last || 0;
+  return { mode: s.mode, testnet: TESTNET, word: WORD, hasKeys: !!keys, keyHint: keys ? keys.key.slice(0, 4) + '…' + keys.key.slice(-4) : null, keyInfo, liveReady: liveReady(), coins: COINS, robots: ROBOTS, now: Date.now(), next: s.running ? last + 2 * H4 : null, equity: trader.equity(), s: { ...s, log: s.log.slice(0, 60), trades: s.trades.slice(0, 50) } };
+}
+const ACT = {
+  async setup(b) { const r = ROBOTS.find(x => x.id === b.id); if (!r) throw new Error('robot'); if (!COINS.includes(b.coin)) throw new Error('coin'); trader.configure({ robot: r, coin: b.coin, budget: +b.budget, maxLoss: +b.maxLoss }); trader.s.price = await market.price(b.coin + 'USDT').catch(() => null); trader.save(); },
+  async start() {
+    if (trader.s.mode === 'live') { await inspect(); if (!liveReady()) throw new Error('keys'); if (!trader.s.pos && keyInfo.usdt < trader.s.bank) throw new Error('funds'); }
+    await trader.start();
+  },
+  async stop() { trader.stop(); },
+  async sell() { await trader.sellNow(); },
+  async keys(b) {
+    if (trader.s.running || trader.s.pos) throw new Error('busy'); const k = String(b.key || '').trim(), sec = String(b.secret || '').trim();
+    if (!/^[A-Za-z0-9]{20,128}$/.test(k) || !/^[A-Za-z0-9]{20,128}$/.test(sec)) throw new Error('keyshape');
+    keys = { key: k, secret: sec }; wire(); await inspect();
+    if (!keyInfo.ok || keyInfo.withdraw === true) { const why = keyInfo.ok ? 'withdraw' : 'keybad'; keys = null; const info = keyInfo; wire(); keyInfo = null; try { fs.unlinkSync(f('keys.json')); } catch (e) {} const e = new Error(why); e.detail = info.error; throw e; }
+    writeJ('keys.json', keys); trader.log('keys'); trader.save();
+  },
+  async forget() { if (trader.s.mode === 'live' && (trader.s.running || trader.s.pos)) throw new Error('busy'); keys = null; keyInfo = null; try { fs.unlinkSync(f('keys.json')); } catch (e) {} trader.s.mode = 'paper'; wire(); trader.log('forget'); trader.save(); },
+  async mode(b) {
+    const s = trader.s; if (s.running || s.pos) throw new Error('busy');
+    if (b.mode === 'live') {
+      if (b.word !== WORD) throw new Error('word'); await inspect(); if (!liveReady()) throw new Error('keys');
+      try { await api.testOrder('BTCUSDT'); } catch (x) { const e = new Error('testorder'); e.detail = String(x.message).slice(0, 160); throw e; }   // Binance checks a signed order, nothing is bought
+    } else if (b.mode !== 'paper') throw new Error('mode');
+    Object.assign(s, { mode: b.mode, setup: false, robot: null, pos: null, pending: null, trades: [], started: null, halt: null, bank: s.budget }); wire(); trader.log(b.mode === 'live' ? 'live' : 'paper'); trader.save();
+  }
+};
+const server = http.createServer(async (req, res) => {
+  try {
+    const host = String(req.headers.host || '').replace(/:\d+$/, ''), u = new URL(req.url, 'http://x');
+    if (!HOSTS.includes(host)) return send(res, 403, 'Forbidden', 'text/plain');
+    if (u.searchParams.has('k')) { if (!same(u.searchParams.get('k'), access)) return send(res, 403, 'Wrong link', 'text/plain'); return send(res, 302, '', 'text/plain', { Location: '/', 'Set-Cookie': 'robot=' + access + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000' }); }
+    if (!same(cookie(req), access)) return send(res, 401, '<!doctype html><meta charset="utf-8"><title>Locked</title><body style="font:16px system-ui;background:#0e1114;color:#dfe5ea;padding:12vh 8vw"><h1>Locked · Kilitli</h1><p>Open the link printed in the window where the robot was started.</p><p>Robotun başlatıldığı pencerede yazan bağlantıyı aç.</p>', 'text/html; charset=utf-8');
+    if (u.pathname.startsWith('/api/')) {
+      const name = u.pathname.slice(5);
+      if (req.method === 'GET' && name === 'state') return send(res, 200, view());
+      if (req.method === 'GET' && name === 'record') { if (!ROBOTS.some(x => x.id === u.searchParams.get('id')) || !COINS.includes(u.searchParams.get('coin'))) return send(res, 400, { error: 'bad' }); return send(res, 200, await record(u.searchParams.get('id'), u.searchParams.get('coin'))); }
+      if (req.method === 'POST' && ACT[name]) {
+        const o = req.headers.origin; if (o && new URL(o).host !== req.headers.host) return send(res, 403, { error: 'origin' });
+        if (!/^application\/json/.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'type' });
+        try { await ACT[name](await body(req)); } catch (e) { return send(res, 400, { error: String(e.message).slice(0, 160), detail: e.detail }); }
+        return send(res, 200, view());
+      }
+      return send(res, 404, { error: 'none' });
+    }
+    if (req.method !== 'GET') return send(res, 405, 'No', 'text/plain');
+    const name = u.pathname === '/' ? 'index.html' : path.basename(u.pathname), file = path.join(__dirname, name === 'core.js' ? '' : 'public', name);
+    if (!TYPES[path.extname(name)] || !fs.existsSync(file)) return send(res, 404, 'Not found', 'text/plain');
+    send(res, 200, fs.readFileSync(file), TYPES[path.extname(name)]);
+  } catch (e) { try { send(res, 500, { error: 'server' }); } catch (x) {} }
+});
+wire();
+process.on('unhandledRejection', e => console.error('error:', e && e.message));
+const clock = () => market.sync().catch(() => {}); setInterval(clock, 36e5);
+clock().then(inspect).finally(() => {
+  if (trader.s.mode === 'live' && !liveReady() && !trader.s.pos) { trader.s.running = false; }
+  server.listen(PORT, BIND, () => { console.log('\n  Robot panel / paneli:  http://localhost:' + PORT + '/?k=' + access + '\n  Mode: ' + trader.s.mode + (TESTNET ? ' (Binance test network)' : '') + '\n  Leave this window open. Close it to stop the robot.\n  Bu pencereyi açık bırak. Kapatırsan robot durur.\n'); });
+  setInterval(() => trader.tick(), EVERY); trader.tick();
+});
