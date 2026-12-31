@@ -8,7 +8,7 @@ Kendi Binance Spot hesabında, senin seçtiğin kurala göre senin yerine alıp 
 
 ## Ne yapar
 
-- Bir kural, bir coin ve bir tutar seçersin. Robot 4 saatlik mum kapanınca karar verir, arada 20 saniyede bir fiyata bakar.
+- Bir kural, bir coin ve bir tutar seçersin. Robot 4 saatlik mum kapanınca karar verir, arada 5 saniyede bir fiyata bakar.
 - Yalnızca Spot, tek coin, aynı anda tek pozisyon. Kaldıraç, vadeli işlem, açığa satış yok.
 - Yalnızca ayırdığın tutarı kullanır; hesabın gerisine dokunmaz.
 - **Zarar freni:** ayırdığın para izin verdiğin oranda eriyince satar ve durur.
@@ -20,7 +20,17 @@ Kendi Binance Spot hesabında, senin seçtiğin kurala göre senin yerine alıp 
 
     node bot.js
 
+Windows'ta `start.bat`, macOS'ta `start.command` dosyasına çift tıklayabilirsin.
+
 Pencerede yazan bağlantıyı aç. Robot **deneme modunda** başlar: fiyatlar gerçek, para sahte, Binance'e emir gitmez.
+
+## Önce bağlantıyı denetle
+
+    node bot.js --check
+
+Bu komut hiçbir emir vermeden şunları söyler: bu makine Binance fiyat verisine ve Binance işlem adresine ulaşabiliyor mu; (anahtar bağlandıysa) Binance anahtarı, izinlerini ve imzalı bir deneme emrini kabul ediyor mu. Panel aynı iki bağlantı satırını "Binance bağlantısı" bölümünde gösterir.
+
+Binance bazı konumları reddeder (işlem adresi 451 döner), bazı ağlar da Binance'i engeller. İşlem adresine ulaşılamayan bir makinede gerçek mod çalışmaz; deneme modu çalışır.
 
 ## Gerçek para
 
@@ -42,10 +52,12 @@ Gerçek paraya yalnızca robot dururken ve elinde bir şey yokken geçilir.
 
 ## Bilmen gereken sınırlar
 
-- Zarar freni ve zarar durdurma 20 saniyede bir fiyata bakarak çalışır. Ani çöküşte satış sınırın altında gerçekleşebilir.
+- Zarar freni ve zarar durdurma 5 saniyede bir fiyata bakarak çalışır. Ani çöküşte satış sınırın altında gerçekleşebilir.
 - Robotun açık kalması gerekir. Bilgisayar uyursa ya da pencere kapanırsa hiçbir şey izlenmez.
 - Bir Binance hesabında tek robot çalıştır. Robot çalışırken aynı coini o hesapta elle alıp satma.
 - API anahtarı `data/keys.json` içinde şifresiz durur. O dosyayı okuyabilen herkes hesabında işlem yapabilir (para çekemez). Windows'ta dosya izinlerini robot sıkılaştırmaz.
+- Binance robottan yavaşlamasını isterse (istek sınırı) robot bekler ve o sırada hiçbir şey göndermez.
+- Borsada bekleyen bir durdurma emri yoktur. Koruma yalnızca robot çalışırken ve bağlıyken vardır.
 - Binance komisyonunu BNB ile ödüyorsan o komisyon gösterilen kâra dahil edilmez.
 - Panele başka bir makineden ulaşmak için önüne HTTPS koy ve alan adını `HOSTS` değişkenine ekle. Portu doğrudan internete açma.
 

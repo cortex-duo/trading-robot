@@ -8,7 +8,7 @@ A robot that buys and sells on your own Binance Spot account, by a rule you pick
 
 ## What it does
 
-- You pick one rule, one coin and an amount. The robot decides when a 4-hour candle closes and checks the price every 20 seconds in between.
+- You pick one rule, one coin and an amount. The robot decides when a 4-hour candle closes and checks the price every 5 seconds in between.
 - Spot only, one coin, one position at a time. No leverage, no futures, no short selling.
 - It uses only the amount you set and leaves the rest of the account alone.
 - **Loss brake:** when the amount has shrunk by the share you allow, it sells and stops.
@@ -20,7 +20,17 @@ Needs [Node.js](https://nodejs.org) 18 or newer. Nothing else to install.
 
     node bot.js
 
+On Windows you can double-click `start.bat`; on macOS, `start.command`.
+
 Open the link printed in the window. The robot starts in **practice mode**: real prices, pretend money, no order reaches Binance.
+
+## Check the connection first
+
+    node bot.js --check
+
+This says, without placing any order, whether this machine can reach Binance price data and the Binance trading address, and (once a key is connected) whether Binance accepts the key, its permissions and a signed trial order. The panel shows the same two connection lines under "Binance connection".
+
+Binance refuses some locations (the trading address answers 451) and some networks block Binance. If the trading address is not reachable from a machine, real mode cannot work there; practice mode still can.
 
 ## Real money
 
@@ -42,10 +52,12 @@ The robot switches to real money only when the robot is stopped and holds nothin
 
 ## Limits you should know
 
-- The loss brake and stop loss act on a price check every 20 seconds. In a sudden crash the sale can happen below the limit.
+- The loss brake and stop loss act on a price check every 5 seconds. In a sudden crash the sale can happen below the limit.
 - The robot must keep running. If the computer sleeps or the window is closed, nothing is watched.
 - Run one robot per Binance account. Do not trade the same coin by hand in that account while it runs.
 - The API key is stored unencrypted in `data/keys.json`. Anyone who can read that file can trade on your account (but not withdraw). On Windows, file permissions are not tightened by the robot.
+- If Binance asks the robot to slow down (rate limit), it waits and sends nothing in the meantime.
+- There is no stop order resting on the exchange. Protection exists only while the robot is running and connected.
 - If you pay Binance fees in BNB, those fees are not counted in the profit shown.
 - To reach the panel from another machine, put it behind HTTPS and add the host name to `HOSTS`. Do not expose the port directly.
 

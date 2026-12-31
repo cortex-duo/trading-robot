@@ -3,7 +3,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const C = require('./core.js'), { Binance } = require('./lib/binance.js'), { Paper, Live } = require('./lib/brokers.js'), { Trader, H4 } = require('./lib/trader.js'), ROBOTS = require('./lib/robots.js');
 const PORT = +process.env.PORT || 8787, BIND = process.env.BIND || '127.0.0.1', DIR = process.env.DATA || path.join(__dirname, 'data'), TESTNET = process.env.TESTNET === '1';
-const BASES = { publicBase: process.env.PUBLIC_BASE, tradeBase: process.env.TRADE_BASE }, EVERY = +process.env.EVERY || 20000;
+const BASES = { publicBase: process.env.PUBLIC_BASE, tradeBase: process.env.TRADE_BASE }, EVERY = +process.env.EVERY || 5000;
 const HOSTS = ['localhost', '127.0.0.1', '[::1]', ...(process.env.HOSTS || '').split(',').filter(Boolean)], COINS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX'], WORD = 'REAL';
 fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
 const f = n => path.join(DIR, n), readJ = (n, d) => { try { return JSON.parse(fs.readFileSync(f(n), 'utf8')); } catch (e) { return d; } }, writeJ = (n, v) => { fs.writeFileSync(f(n) + '.tmp', JSON.stringify(v), { mode: 0o600 }); fs.renameSync(f(n) + '.tmp', f(n)); };
@@ -23,6 +23,13 @@ async function inspect() {
   } catch (e) { keyInfo = { ok: false, error: String(e.message).slice(0, 160), code: e.code, at: Date.now() }; }
 }
 const liveReady = () => !!(keyInfo && keyInfo.ok && keyInfo.canTrade && (keyInfo.withdraw === false || (TESTNET && keyInfo.withdraw === null)));
+
+// Can this machine reach Binance at all? Checked without any key.
+let net = null;
+async function netCheck() {
+  const one = async base => { try { const r = await fetch(base + '/api/v3/time', { signal: AbortSignal.timeout(8000) }); return r.ok ? { ok: true } : { ok: false, code: r.status }; } catch (e) { return { ok: false, code: 'NET' }; } };
+  net = { data: await one(market.publicBase), trade: await one(market.tradeBase), dataHost: new URL(market.publicBase).host, tradeHost: new URL(market.tradeBase).host, at: Date.now() };
+}
 
 /* ---------- the record: how each rule set did on every candle since the coin was listed ---------- */
 const hist = {}, records = {};
@@ -51,7 +58,7 @@ const cookie = req => (/(?:^|;\s*)robot=([^;]+)/.exec(req.headers.cookie || '') 
 const body = req => new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 4000) { no(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { no(e); } }); req.on('error', no); });
 function view() {
   const s = trader.s, last = s.last || 0;
-  return { mode: s.mode, testnet: TESTNET, word: WORD, hasKeys: !!keys, keyHint: keys ? keys.key.slice(0, 4) + '…' + keys.key.slice(-4) : null, keyInfo, liveReady: liveReady(), coins: COINS, robots: ROBOTS, now: Date.now(), next: s.running ? last + 2 * H4 : null, equity: trader.equity(), s: { ...s, log: s.log.slice(0, 60), trades: s.trades.slice(0, 50) } };
+  return { mode: s.mode, testnet: TESTNET, word: WORD, hasKeys: !!keys, keyHint: keys ? keys.key.slice(0, 4) + '…' + keys.key.slice(-4) : null, keyInfo, net, liveReady: liveReady(), coins: COINS, robots: ROBOTS, now: Date.now(), next: s.running ? last + 2 * H4 : null, equity: trader.equity(), s: { ...s, log: s.log.slice(0, 60), trades: s.trades.slice(0, 50) } };
 }
 const ACT = {
   async setup(b) { const r = ROBOTS.find(x => x.id === b.id); if (!r) throw new Error('robot'); if (!COINS.includes(b.coin)) throw new Error('coin'); trader.configure({ robot: r, coin: b.coin, budget: +b.budget, maxLoss: +b.maxLoss }); trader.s.price = await market.price(b.coin + 'USDT').catch(() => null); trader.save(); },
@@ -103,10 +110,26 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { try { send(res, 500, { error: 'server' }); } catch (x) {} }
 });
 wire();
+if (process.argv.includes('--check')) {
+  // node bot.js --check : says what works from this machine, then exits. Places no order.
+  (async () => {
+    const say = (ok, en, tr) => console.log((ok ? '  OK    ' : '  FAIL  ') + en + ' / ' + tr); await netCheck();
+    say(net.data.ok, 'price data (' + net.dataHost + ')' + (net.data.ok ? '' : ' ' + net.data.code), 'fiyat verisi');
+    say(net.trade.ok, 'trading address (' + net.tradeHost + ')' + (net.trade.ok ? '' : ' ' + net.trade.code + (net.trade.code === 451 ? ' blocked from this location' : '')), 'işlem adresi' + (net.trade.code === 451 ? ' (bu konumdan engelli)' : ''));
+    if (!keys) console.log('  --    no key saved: connect one in the panel to check it / kayıtlı anahtar yok: denetlemek için panelden bağla');
+    else {
+      await inspect(); say(!!(keyInfo && keyInfo.ok), 'key accepted' + (keyInfo && keyInfo.error ? ' ' + keyInfo.error : ''), 'anahtar kabul edildi');
+      if (keyInfo && keyInfo.ok) { say(keyInfo.canTrade, 'trading permission', 'al-sat izni'); say(keyInfo.withdraw === false, 'withdrawals off', 'para çekme kapalı'); let t = true, m = ''; try { await api.testOrder('BTCUSDT'); } catch (e) { t = false; m = ' ' + e.message; } say(t, 'trial order checked by Binance, nothing bought' + m, 'deneme emri Binance tarafından denetlendi, hiçbir şey alınmadı'); }
+    }
+    process.exit(0);
+  })();
+} else {
 process.on('unhandledRejection', e => console.error('error:', e && e.message));
 const clock = () => market.sync().catch(() => {}); setInterval(clock, 36e5);
+netCheck(); setInterval(netCheck, 6e5);
 clock().then(inspect).finally(() => {
   if (trader.s.mode === 'live' && !liveReady() && !trader.s.pos) { trader.s.running = false; }
   server.listen(PORT, BIND, () => { console.log('\n  Robot panel / paneli:  http://localhost:' + PORT + '/?k=' + access + '\n  Mode: ' + trader.s.mode + (TESTNET ? ' (Binance test network)' : '') + '\n  Leave this window open. Close it to stop the robot.\n  Bu pencereyi açık bırak. Kapatırsan robot durur.\n'); });
   setInterval(() => trader.tick(), EVERY); trader.tick();
 });
+}
